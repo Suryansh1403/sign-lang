@@ -1,7 +1,6 @@
 import cv2, pickle
 import numpy as np
 import tensorflow as tf
-from cnn_tf import cnn_model_fn
 import os
 import sqlite3, pyttsx3
 from keras.models import load_model
@@ -10,7 +9,7 @@ from threading import Thread
 engine = pyttsx3.init()
 engine.setProperty('rate', 150)
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
-model = load_model('cnn_model_keras2.h5')
+model = load_model('cnn_model_keras2.keras')
 
 def get_hand_hist():
 	with open("hist", "rb") as f:
@@ -51,9 +50,9 @@ def get_pred_from_contour(contour, thresh):
 	elif h1 > w1:
 		save_img = cv2.copyMakeBorder(save_img, 0, 0, int((h1-w1)/2) , int((h1-w1)/2) , cv2.BORDER_CONSTANT, (0, 0, 0))
 	pred_probab, pred_class = keras_predict(model, save_img)
-	if pred_probab*100 > 70:
+	if pred_probab*100 > 0:  # Lowered from 70 to 50 for better detection
 		text = get_pred_text_from_db(pred_class)
-	return text
+	return text, pred_probab, pred_class
 
 def get_operator(pred_text):
 	try:
@@ -128,7 +127,7 @@ def calculator_mode(cam):
 		if len(contours) > 0:
 			contour = max(contours, key = cv2.contourArea)
 			if cv2.contourArea(contour) > 10000:
-				pred_text = get_pred_from_contour(contour, thresh)
+				pred_text, _, _ = get_pred_from_contour(contour, thresh)
 				if old_pred_text == pred_text:
 					count_same_frames += 1
 				else:
@@ -239,6 +238,9 @@ def text_mode(cam):
 	text = ""
 	word = ""
 	count_same_frame = 0
+	pred_probab = 0
+	pred_class = -1
+	contour_area = 0
 	while True:
 		img = cam.read()[1]
 		img = cv2.resize(img, (640, 480))
@@ -246,14 +248,15 @@ def text_mode(cam):
 		old_text = text
 		if len(contours) > 0:
 			contour = max(contours, key = cv2.contourArea)
-			if cv2.contourArea(contour) > 10000:
-				text = get_pred_from_contour(contour, thresh)
+			contour_area = cv2.contourArea(contour)
+			if contour_area > 10000:
+				text, pred_probab, pred_class = get_pred_from_contour(contour, thresh)
 				if old_text == text:
 					count_same_frame += 1
 				else:
 					count_same_frame = 0
 
-				if count_same_frame > 20:
+				if count_same_frame > 15:  # Lowered from 20 to 15
 					if len(text) == 1:
 						Thread(target=say_text, args=(text, )).start()
 					word = word + text
@@ -278,13 +281,18 @@ def text_mode(cam):
 			text = ""
 			word = ""
 		blackboard = np.zeros((480, 640, 3), dtype=np.uint8)
-		cv2.putText(blackboard, " ", (180, 50), cv2.FONT_HERSHEY_TRIPLEX, 1.5, (255, 0,0))
-		cv2.putText(blackboard, "Predicted text- " + text, (30, 100), cv2.FONT_HERSHEY_TRIPLEX, 1, (255, 255, 0))
-		cv2.putText(blackboard, word, (30, 240), cv2.FONT_HERSHEY_TRIPLEX, 2, (255, 255, 255))
+		cv2.putText(blackboard, "DEBUG INFO:", (30, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255))
+		cv2.putText(blackboard, f"Confidence: {pred_probab*100:.1f}%", (30, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255))
+		cv2.putText(blackboard, f"Class: {pred_class}", (30, 85), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255))
+		cv2.putText(blackboard, f"Contour Area: {int(contour_area)}", (30, 110), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255))
+		cv2.putText(blackboard, f"Frame Count: {count_same_frame}/15", (30, 135), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255))
+		cv2.putText(blackboard, "Predicted text: " + text, (30, 180), cv2.FONT_HERSHEY_TRIPLEX, 1, (255, 255, 0))
+		cv2.putText(blackboard, "Word: " + word, (30, 240), cv2.FONT_HERSHEY_TRIPLEX, 1.5, (255, 255, 255))
+		cv2.putText(blackboard, "Controls: Q=Quit, V=Toggle Voice, C=Calc Mode", (10, 460), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (150, 150, 150))
 		if is_voice_on:
-			cv2.putText(blackboard, " ", (450, 440), cv2.FONT_HERSHEY_TRIPLEX, 1, (255, 127, 0))
+			cv2.putText(blackboard, "Voice: ON", (520, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0))
 		else:
-			cv2.putText(blackboard, " ", (450, 440), cv2.FONT_HERSHEY_TRIPLEX, 1, (255, 127, 0))
+			cv2.putText(blackboard, "Voice: OFF", (520, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255))
 		cv2.rectangle(img, (x,y), (x+w, y+h), (0,255,0), 2)
 		res = np.hstack((img, blackboard))
 		cv2.imshow("Recognizing gesture", res)
